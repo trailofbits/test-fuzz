@@ -125,116 +125,6 @@ static LLVM_ENVS: OnceLock<Vec<(String, String)>> = OnceLock::new();
 static TARGET_DIR: OnceLock<PathBuf> = OnceLock::new();
 static METADATA: OnceLock<Metadata> = OnceLock::new();
 
-impl TestFuzz {
-    fn command<I, S>(&self, args: I) -> Command
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<OsStr>,
-    {
-        let mut args = args.into_iter();
-        #[allow(clippy::panic)]
-        let Some(program) = args.next() else {
-            panic!("`args` must contains at least one element");
-        };
-        #[allow(clippy::disallowed_methods)]
-        let mut command = Command::new(program);
-        command.args(args);
-        command.envs(self.llvm_envs().clone());
-        command
-    }
-
-    fn llvm_envs(&self) -> &Vec<(String, String)> {
-        #[allow(clippy::unwrap_used)]
-        LLVM_ENVS.get_or_init(|| {
-            if self.coverage.is_none() {
-                return Vec::new();
-            }
-            let mut vars = Vec::new();
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "`TestFuzz::command` cannot be used here because it relies on this method"
-            )]
-            let mut command = Command::new("cargo");
-            command.args(["llvm-cov", "show-env"]);
-            let output = command.output().unwrap();
-            let stdout = String::from_utf8(output.stdout).unwrap();
-            for line in stdout.lines() {
-                let (key, value) = line.split_once('=').unwrap();
-                let value = value.trim_matches(|c| c == '\'');
-                let value = self.replace_target_dir(value);
-                vars.push((key.to_owned(), value));
-            }
-            vars
-        })
-    }
-
-    fn replace_target_dir(&self, value: &str) -> String {
-        let target_dir = &self.metadata().target_directory;
-        let path = Path::new(value);
-        let Ok(suffix) = path.strip_prefix(target_dir) else {
-            return value.to_owned();
-        };
-        #[allow(clippy::unwrap_used)]
-        self.target_directory()
-            .join(suffix)
-            .to_str()
-            .map(ToOwned::to_owned)
-            .unwrap()
-    }
-
-    fn target_directory(&self) -> &PathBuf {
-        #[allow(clippy::disallowed_methods)]
-        TARGET_DIR.get_or_init(|| {
-            target_directory(
-                self.include_coverage_instrumentation(),
-                self.include_fuzzing_instrumentation(),
-            )
-        })
-    }
-
-    fn metadata(&self) -> &Metadata {
-        METADATA.get_or_init(|| {
-            let mut command = MetadataCommand::new();
-            if self.no_default_features {
-                command.features(CargoOpt::NoDefaultFeatures);
-            }
-            let mut features = self.features.clone();
-            features.push("test-fuzz/__persistent".to_owned());
-            command.features(CargoOpt::SomeFeatures(features));
-            if let Some(path) = &self.manifest_path {
-                command.manifest_path(path);
-            }
-            #[allow(clippy::unwrap_used)]
-            command.exec().unwrap()
-        })
-    }
-
-    const fn include_coverage_instrumentation(&self) -> bool {
-        self.coverage.is_some()
-    }
-
-    const fn include_fuzzing_instrumentation(&self) -> bool {
-        let no_fuzzing_instrumentation = self.list
-            || self.coverage.is_some()
-            || matches!(
-                self.display,
-                Some(
-                    Object::Corpus
-                        | Object::Crashes
-                        | Object::Hangs
-                        | Object::ImplGenericArgs
-                        | Object::GenericArgs
-                        | Object::Queue
-                )
-            )
-            || matches!(
-                self.replay,
-                Some(Object::Corpus | Object::Crashes | Object::Hangs | Object::Queue)
-            );
-        !no_fuzzing_instrumentation
-    }
-}
-
 #[derive(Clone, Deserialize, Serialize)]
 struct Executable {
     path: PathBuf,
@@ -613,73 +503,6 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     Ok(executables.into_iter().flatten().collect())
 }
 
-fn test_fuzz_and_afl_versions(
-    metadata: &Metadata,
-    package_id: &PackageId,
-) -> Result<(Option<Version>, Option<Version>)> {
-    let test_fuzz = package_dependency(metadata, package_id, "test-fuzz")?;
-    let afl = test_fuzz
-        .as_ref()
-        .map(|package_id| package_dependency(metadata, package_id, "afl"))
-        .transpose()?;
-    let test_fuzz_version = test_fuzz
-        .map(|package_id| package_version(metadata, &package_id))
-        .transpose()?;
-    let afl_version = afl
-        .flatten()
-        .map(|package_id| package_version(metadata, &package_id))
-        .transpose()?;
-    Ok((test_fuzz_version, afl_version))
-}
-
-fn package_dependency(
-    metadata: &Metadata,
-    package_id: &PackageId,
-    name: &str,
-) -> Result<Option<PackageId>> {
-    let resolve = metadata
-        .resolve
-        .as_ref()
-        .ok_or_else(|| anyhow!("No dependency graph"))?;
-    let node = resolve
-        .nodes
-        .iter()
-        .find(|node| node.id == *package_id)
-        .ok_or_else(|| anyhow!("Could not find package `{package_id}`"))?;
-    let package_ids_and_names = node
-        .dependencies
-        .iter()
-        .map(|package_id| {
-            package_name(metadata, package_id).map(|package_name| (package_id, package_name))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(package_ids_and_names
-        .into_iter()
-        .find_map(|(package_id, package_name)| {
-            if package_name == name {
-                Some(package_id.clone())
-            } else {
-                None
-            }
-        }))
-}
-
-fn package_name(metadata: &Metadata, package_id: &PackageId) -> Result<String> {
-    package(metadata, package_id).map(|package| package.name.to_string())
-}
-
-fn package_version(metadata: &Metadata, package_id: &PackageId) -> Result<Version> {
-    package(metadata, package_id).map(|package| package.version.clone())
-}
-
-fn package<'a>(metadata: &'a Metadata, package_id: &PackageId) -> Result<&'a Package> {
-    metadata
-        .packages
-        .iter()
-        .find(|package| package.id == *package_id)
-        .ok_or_else(|| anyhow!("Could not find package `{package_id}`"))
-}
-
 fn executable_targets(
     opts: &TestFuzz,
     executables: &[Executable],
@@ -820,38 +643,6 @@ fn reset(opts: &TestFuzz, executable_targets: &[(Executable, Vec<String>)]) -> R
     Ok(())
 }
 
-fn flatten_executable_targets(
-    opts: &TestFuzz,
-    executable_targets: Vec<(Executable, Vec<String>)>,
-) -> Result<Vec<(Executable, String)>> {
-    let executable_targets = executable_targets
-        .into_iter()
-        .flat_map(|(executable, targets)| {
-            targets
-                .into_iter()
-                .map(move |target| (executable.clone(), target))
-        })
-        .collect::<Vec<_>>();
-
-    ensure!(
-        !executable_targets.is_empty(),
-        "Found no fuzz targets{}",
-        match_message(opts)
-    );
-
-    Ok(executable_targets)
-}
-
-fn match_message(opts: &TestFuzz) -> String {
-    opts.ztarget.as_ref().map_or(String::new(), |pat| {
-        format!(
-            " {} `{}`",
-            if opts.exact { "equal to" } else { "containing" },
-            pat
-        )
-    })
-}
-
 struct Config {
     ui: bool,
     sufficient_cpus: bool,
@@ -867,147 +658,6 @@ struct Child {
     output_buffer: VecDeque<String>,
     time_limit_was_reached: bool,
     testing_aborted_programmatically: bool,
-}
-
-impl Child {
-    fn read_lines(&mut self) -> Result<String> {
-        loop {
-            let mut buf = [0; 4096];
-            let n = match self.receiver.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) => return Err(error.into()),
-            };
-            self.unprinted_data.extend_from_slice(&buf[0..n]);
-        }
-        if let Some(i) = self.unprinted_data.iter().rev().position(|&c| c == b'\n') {
-            let mut buf = self.unprinted_data.split_off(self.unprinted_data.len() - i);
-            mem::swap(&mut self.unprinted_data, &mut buf);
-            String::from_utf8(buf).map_err(Into::into)
-        } else {
-            Ok(String::new())
-        }
-    }
-
-    fn print_line(&mut self, opts: &TestFuzz, line: String) {
-        if opts.no_ui {
-            println!("{line}");
-        } else {
-            self.output_buffer.push_back(line);
-        }
-    }
-
-    fn refresh(opts: &TestFuzz, n_children: usize, children: &mut [Option<Self>]) {
-        if opts.no_ui {
-            return;
-        }
-
-        cursor_to_home_position();
-
-        #[allow(clippy::unwrap_used)]
-        let termsize::Size { rows, cols } = termsize::get().unwrap();
-        let rows = rows as usize;
-        let cols = cols as usize;
-
-        // smoelius: `n_children` lines for dividers plus one line at the bottom of the terminal
-        // to hold the cursor.
-        let Some(n_available_rows) = rows.checked_sub(n_children + 1) else {
-            return;
-        };
-
-        let children = children.iter_mut().flatten().collect::<Vec<_>>();
-
-        assert_eq!(n_children, children.len());
-
-        for (i_child, child) in children.into_iter().enumerate() {
-            print!("{}", divider_with_width(&child.target, cols));
-            clear_to_end_of_line();
-            println!();
-            #[allow(clippy::bool_to_int_with_if)]
-            let n_child_rows = n_available_rows / n_children
-                + if i_child < n_available_rows % n_children {
-                    1
-                } else {
-                    0
-                };
-            let n_lines_to_skip = child.output_buffer.len().saturating_sub(n_child_rows);
-            child.output_buffer.drain(..n_lines_to_skip);
-            for i in 0..n_child_rows {
-                if let Some(line) = child.output_buffer.get(i) {
-                    let prefix = prefix_with_width(line, cols);
-                    print!("{prefix}");
-                }
-                clear_to_end_of_line();
-                println!();
-            }
-        }
-    }
-}
-
-fn cursor_to_home_position() {
-    print!("\x1b[H");
-}
-
-fn clear_to_end_of_line() {
-    print!("\x1b[0K");
-}
-
-fn divider_with_width(target: &str, width: usize) -> String {
-    let prefix = format!("{target} ");
-    if prefix.len() >= width {
-        return prefix_with_width(&prefix, width).to_owned();
-    }
-    format!(
-        "{prefix}{:-<remaining$}",
-        "",
-        remaining = width - prefix.len()
-    )
-}
-
-#[cfg_attr(dylint_lib = "supplementary", allow(commented_out_code))]
-fn prefix_with_width(s: &str, width: usize) -> &str {
-    let mut min = 0;
-    let mut max = s.len();
-    while min < max {
-        let mid = usize::midpoint(min, max);
-        let prefix = strip_ansi_escapes::strip(&s[..mid]);
-        if prefix.len() < width {
-            min = mid + 1;
-        } else {
-            // width <= prefix.len()
-            max = mid;
-        }
-    }
-    assert_eq!(min, max);
-    &s[..min]
-}
-
-#[allow(clippy::panic)]
-fn flags_and_dir(object: Object, krate: &str, target: &str) -> (Flags, PathBuf) {
-    match object {
-        Object::Corpus | Object::CorpusInstrumented => (
-            Flags::REQUIRES_CARGO_TEST,
-            corpus_directory_from_target(krate, target),
-        ),
-        Object::Crashes | Object::CrashesInstrumented => {
-            (Flags::empty(), crashes_directory_from_target(krate, target))
-        }
-        Object::Hangs | Object::HangsInstrumented => {
-            (Flags::empty(), hangs_directory_from_target(krate, target))
-        }
-        Object::Queue | Object::QueueInstrumented => {
-            (Flags::empty(), queue_directory_from_target(krate, target))
-        }
-        Object::ImplGenericArgs => (
-            Flags::REQUIRES_CARGO_TEST | Flags::RAW,
-            impl_generic_args_directory_from_target(krate, target),
-        ),
-        Object::GenericArgs => (
-            Flags::REQUIRES_CARGO_TEST | Flags::RAW,
-            generic_args_directory_from_target(krate, target),
-        ),
-    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1179,26 +829,6 @@ fn for_each_entry(
     }
 
     Ok(())
-}
-
-fn present_participle(opts: &TestFuzz) -> String {
-    let mut actions = String::new();
-    if opts.coverage.is_some() {
-        actions.push_str("generate coverage for");
-    }
-    if opts.display.is_some() {
-        if !actions.is_empty() {
-            actions.push('/');
-        }
-        actions.push_str("display");
-    }
-    if opts.replay.is_some() {
-        if !actions.is_empty() {
-            actions.push('/');
-        }
-        actions.push_str("replay");
-    }
-    actions
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1523,6 +1153,376 @@ fn fuzz_command(
     command.envs(envs).args(args);
     debug!("{command:?}");
     command
+}
+
+impl TestFuzz {
+    fn command<I, S>(&self, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut args = args.into_iter();
+        #[allow(clippy::panic)]
+        let Some(program) = args.next() else {
+            panic!("`args` must contains at least one element");
+        };
+        #[allow(clippy::disallowed_methods)]
+        let mut command = Command::new(program);
+        command.args(args);
+        command.envs(self.llvm_envs().clone());
+        command
+    }
+
+    fn llvm_envs(&self) -> &Vec<(String, String)> {
+        #[allow(clippy::unwrap_used)]
+        LLVM_ENVS.get_or_init(|| {
+            if self.coverage.is_none() {
+                return Vec::new();
+            }
+            let mut vars = Vec::new();
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "`TestFuzz::command` cannot be used here because it relies on this method"
+            )]
+            let mut command = Command::new("cargo");
+            command.args(["llvm-cov", "show-env"]);
+            let output = command.output().unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            for line in stdout.lines() {
+                let (key, value) = line.split_once('=').unwrap();
+                let value = value.trim_matches(|c| c == '\'');
+                let value = self.replace_target_dir(value);
+                vars.push((key.to_owned(), value));
+            }
+            vars
+        })
+    }
+
+    fn replace_target_dir(&self, value: &str) -> String {
+        let target_dir = &self.metadata().target_directory;
+        let path = Path::new(value);
+        let Ok(suffix) = path.strip_prefix(target_dir) else {
+            return value.to_owned();
+        };
+        #[allow(clippy::unwrap_used)]
+        self.target_directory()
+            .join(suffix)
+            .to_str()
+            .map(ToOwned::to_owned)
+            .unwrap()
+    }
+
+    fn metadata(&self) -> &Metadata {
+        METADATA.get_or_init(|| {
+            let mut command = MetadataCommand::new();
+            if self.no_default_features {
+                command.features(CargoOpt::NoDefaultFeatures);
+            }
+            let mut features = self.features.clone();
+            features.push("test-fuzz/__persistent".to_owned());
+            command.features(CargoOpt::SomeFeatures(features));
+            if let Some(path) = &self.manifest_path {
+                command.manifest_path(path);
+            }
+            #[allow(clippy::unwrap_used)]
+            command.exec().unwrap()
+        })
+    }
+
+    fn target_directory(&self) -> &PathBuf {
+        #[allow(clippy::disallowed_methods)]
+        TARGET_DIR.get_or_init(|| {
+            target_directory(
+                self.include_coverage_instrumentation(),
+                self.include_fuzzing_instrumentation(),
+            )
+        })
+    }
+
+    const fn include_fuzzing_instrumentation(&self) -> bool {
+        let no_fuzzing_instrumentation = self.list
+            || self.coverage.is_some()
+            || matches!(
+                self.display,
+                Some(
+                    Object::Corpus
+                        | Object::Crashes
+                        | Object::Hangs
+                        | Object::ImplGenericArgs
+                        | Object::GenericArgs
+                        | Object::Queue
+                )
+            )
+            || matches!(
+                self.replay,
+                Some(Object::Corpus | Object::Crashes | Object::Hangs | Object::Queue)
+            );
+        !no_fuzzing_instrumentation
+    }
+
+    const fn include_coverage_instrumentation(&self) -> bool {
+        self.coverage.is_some()
+    }
+}
+
+impl Child {
+    fn refresh(opts: &TestFuzz, n_children: usize, children: &mut [Option<Self>]) {
+        if opts.no_ui {
+            return;
+        }
+
+        cursor_to_home_position();
+
+        #[allow(clippy::unwrap_used)]
+        let termsize::Size { rows, cols } = termsize::get().unwrap();
+        let rows = rows as usize;
+        let cols = cols as usize;
+
+        // smoelius: `n_children` lines for dividers plus one line at the bottom of the terminal
+        // to hold the cursor.
+        let Some(n_available_rows) = rows.checked_sub(n_children + 1) else {
+            return;
+        };
+
+        let children = children.iter_mut().flatten().collect::<Vec<_>>();
+
+        assert_eq!(n_children, children.len());
+
+        for (i_child, child) in children.into_iter().enumerate() {
+            print!("{}", divider_with_width(&child.target, cols));
+            clear_to_end_of_line();
+            println!();
+            #[allow(clippy::bool_to_int_with_if)]
+            let n_child_rows = n_available_rows / n_children
+                + if i_child < n_available_rows % n_children {
+                    1
+                } else {
+                    0
+                };
+            let n_lines_to_skip = child.output_buffer.len().saturating_sub(n_child_rows);
+            child.output_buffer.drain(..n_lines_to_skip);
+            for i in 0..n_child_rows {
+                if let Some(line) = child.output_buffer.get(i) {
+                    let prefix = prefix_with_width(line, cols);
+                    print!("{prefix}");
+                }
+                clear_to_end_of_line();
+                println!();
+            }
+        }
+    }
+
+    fn read_lines(&mut self) -> Result<String> {
+        loop {
+            let mut buf = [0; 4096];
+            let n = match self.receiver.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error.into()),
+            };
+            self.unprinted_data.extend_from_slice(&buf[0..n]);
+        }
+        if let Some(i) = self.unprinted_data.iter().rev().position(|&c| c == b'\n') {
+            let mut buf = self.unprinted_data.split_off(self.unprinted_data.len() - i);
+            mem::swap(&mut self.unprinted_data, &mut buf);
+            String::from_utf8(buf).map_err(Into::into)
+        } else {
+            Ok(String::new())
+        }
+    }
+
+    fn print_line(&mut self, opts: &TestFuzz, line: String) {
+        if opts.no_ui {
+            println!("{line}");
+        } else {
+            self.output_buffer.push_back(line);
+        }
+    }
+}
+
+fn cursor_to_home_position() {
+    print!("\x1b[H");
+}
+
+fn test_fuzz_and_afl_versions(
+    metadata: &Metadata,
+    package_id: &PackageId,
+) -> Result<(Option<Version>, Option<Version>)> {
+    let test_fuzz = package_dependency(metadata, package_id, "test-fuzz")?;
+    let afl = test_fuzz
+        .as_ref()
+        .map(|package_id| package_dependency(metadata, package_id, "afl"))
+        .transpose()?;
+    let test_fuzz_version = test_fuzz
+        .map(|package_id| package_version(metadata, &package_id))
+        .transpose()?;
+    let afl_version = afl
+        .flatten()
+        .map(|package_id| package_version(metadata, &package_id))
+        .transpose()?;
+    Ok((test_fuzz_version, afl_version))
+}
+
+fn package_dependency(
+    metadata: &Metadata,
+    package_id: &PackageId,
+    name: &str,
+) -> Result<Option<PackageId>> {
+    let resolve = metadata
+        .resolve
+        .as_ref()
+        .ok_or_else(|| anyhow!("No dependency graph"))?;
+    let node = resolve
+        .nodes
+        .iter()
+        .find(|node| node.id == *package_id)
+        .ok_or_else(|| anyhow!("Could not find package `{package_id}`"))?;
+    let package_ids_and_names = node
+        .dependencies
+        .iter()
+        .map(|package_id| {
+            package_name(metadata, package_id).map(|package_name| (package_id, package_name))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(package_ids_and_names
+        .into_iter()
+        .find_map(|(package_id, package_name)| {
+            if package_name == name {
+                Some(package_id.clone())
+            } else {
+                None
+            }
+        }))
+}
+
+fn package_name(metadata: &Metadata, package_id: &PackageId) -> Result<String> {
+    package(metadata, package_id).map(|package| package.name.to_string())
+}
+
+fn package_version(metadata: &Metadata, package_id: &PackageId) -> Result<Version> {
+    package(metadata, package_id).map(|package| package.version.clone())
+}
+
+fn package<'a>(metadata: &'a Metadata, package_id: &PackageId) -> Result<&'a Package> {
+    metadata
+        .packages
+        .iter()
+        .find(|package| package.id == *package_id)
+        .ok_or_else(|| anyhow!("Could not find package `{package_id}`"))
+}
+
+fn flatten_executable_targets(
+    opts: &TestFuzz,
+    executable_targets: Vec<(Executable, Vec<String>)>,
+) -> Result<Vec<(Executable, String)>> {
+    let executable_targets = executable_targets
+        .into_iter()
+        .flat_map(|(executable, targets)| {
+            targets
+                .into_iter()
+                .map(move |target| (executable.clone(), target))
+        })
+        .collect::<Vec<_>>();
+
+    ensure!(
+        !executable_targets.is_empty(),
+        "Found no fuzz targets{}",
+        match_message(opts)
+    );
+
+    Ok(executable_targets)
+}
+
+fn match_message(opts: &TestFuzz) -> String {
+    opts.ztarget.as_ref().map_or(String::new(), |pat| {
+        format!(
+            " {} `{}`",
+            if opts.exact { "equal to" } else { "containing" },
+            pat
+        )
+    })
+}
+
+fn divider_with_width(target: &str, width: usize) -> String {
+    let prefix = format!("{target} ");
+    if prefix.len() >= width {
+        return prefix_with_width(&prefix, width).to_owned();
+    }
+    format!(
+        "{prefix}{:-<remaining$}",
+        "",
+        remaining = width - prefix.len()
+    )
+}
+
+fn clear_to_end_of_line() {
+    print!("\x1b[0K");
+}
+
+#[cfg_attr(dylint_lib = "supplementary", allow(commented_out_code))]
+fn prefix_with_width(s: &str, width: usize) -> &str {
+    let mut min = 0;
+    let mut max = s.len();
+    while min < max {
+        let mid = usize::midpoint(min, max);
+        let prefix = strip_ansi_escapes::strip(&s[..mid]);
+        if prefix.len() < width {
+            min = mid + 1;
+        } else {
+            // width <= prefix.len()
+            max = mid;
+        }
+    }
+    assert_eq!(min, max);
+    &s[..min]
+}
+
+#[allow(clippy::panic)]
+fn flags_and_dir(object: Object, krate: &str, target: &str) -> (Flags, PathBuf) {
+    match object {
+        Object::Corpus | Object::CorpusInstrumented => (
+            Flags::REQUIRES_CARGO_TEST,
+            corpus_directory_from_target(krate, target),
+        ),
+        Object::Crashes | Object::CrashesInstrumented => {
+            (Flags::empty(), crashes_directory_from_target(krate, target))
+        }
+        Object::Hangs | Object::HangsInstrumented => {
+            (Flags::empty(), hangs_directory_from_target(krate, target))
+        }
+        Object::Queue | Object::QueueInstrumented => {
+            (Flags::empty(), queue_directory_from_target(krate, target))
+        }
+        Object::ImplGenericArgs => (
+            Flags::REQUIRES_CARGO_TEST | Flags::RAW,
+            impl_generic_args_directory_from_target(krate, target),
+        ),
+        Object::GenericArgs => (
+            Flags::REQUIRES_CARGO_TEST | Flags::RAW,
+            generic_args_directory_from_target(krate, target),
+        ),
+    }
+}
+
+fn present_participle(opts: &TestFuzz) -> String {
+    let mut actions = String::new();
+    if opts.coverage.is_some() {
+        actions.push_str("generate coverage for");
+    }
+    if opts.display.is_some() {
+        if !actions.is_empty() {
+            actions.push('/');
+        }
+        actions.push_str("display");
+    }
+    if opts.replay.is_some() {
+        if !actions.is_empty() {
+            actions.push('/');
+        }
+        actions.push_str("replay");
+    }
+    actions
 }
 
 #[cfg(test)]
