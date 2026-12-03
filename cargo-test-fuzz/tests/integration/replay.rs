@@ -35,7 +35,7 @@ fn replay_crashes() {
             &format!("{}", MEMORY_LIMIT / 1024),
         ],
         Object::Crashes,
-        r"\bmemory allocation of \d{10,} bytes failed\b|\bcapacity overflow\b",
+        r"\bmemory allocation of \d{10,} bytes( \(aligned to 1 byte\))? failed\b|\bcapacity overflow\b",
     );
 }
 
