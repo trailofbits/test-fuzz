@@ -1,25 +1,25 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index a6f6225..0f302e3 100644
+index 8a7107e..58f7c69 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -35,4 +35,7 @@ thiserror = "2.0.9"
- qualifier_attr = { version = "0.2.2", default-features = false, optional = true }
+@@ -37,4 +37,7 @@ dynasm = "5.1.0"
+ dynasmrt = "5.1.0"
  
 +serde = "1.0"
 +test-fuzz = { path = "../../test-fuzz" }
 +
  [target.'cfg(windows)'.dependencies]
  windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Memory", "Win32_System_SystemInformation"] }
-@@ -82,2 +85,4 @@ harness = false
+@@ -84,2 +87,4 @@ harness = false
  name = "vm_execution"
  harness = false
 +
 +[workspace]
 diff --git a/src/memory_region.rs b/src/memory_region.rs
-index 62b364c..25948ee 100644
+index 6b8968e..85e0676 100644
 --- a/src/memory_region.rs
 +++ b/src/memory_region.rs
-@@ -260,4 +260,87 @@ pub struct MemoryRegion {
+@@ -241,4 +241,82 @@ pub struct MemoryRegion {
  }
  
 +#[derive(serde::Deserialize, serde::Serialize)]
@@ -27,7 +27,6 @@ index 62b364c..25948ee 100644
 +    host_mem_seed: Option<u64>,
 +    vm_addr: u64,
 +    len: u64,
-+    vm_gap_shift: u8,
 +    writable: bool,
 +    access_violation_handler_payload: Option<u16>,
 +}
@@ -39,7 +38,6 @@ index 62b364c..25948ee 100644
 +            host_mem_seed,
 +            vm_addr,
 +            len,
-+            vm_gap_shift,
 +            writable,
 +            access_violation_handler_payload,
 +        } = value;
@@ -60,7 +58,6 @@ index 62b364c..25948ee 100644
 +        Self {
 +            host,
 +            vm_addr,
-+            vm_gap_shift,
 +            access_violation_handler_payload,
 +        }
 +    }
@@ -71,14 +68,12 @@ index 62b364c..25948ee 100644
 +        let MemoryRegion {
 +            host,
 +            vm_addr,
-+            vm_gap_shift,
 +            access_violation_handler_payload,
 +        } = value;
 +        Self {
 +            host_mem_seed: None,
 +            vm_addr: *vm_addr,
 +            len: host.len() as u64,
-+            vm_gap_shift: *vm_gap_shift,
 +            writable: host.is_mutable(),
 +            access_violation_handler_payload: *access_violation_handler_payload,
 +        }
@@ -107,7 +102,7 @@ index 62b364c..25948ee 100644
 +
  impl MemoryRegion {
      /// Create a VM memory region with host `address` pointing to a `len` bytes of data.
-@@ -471,4 +554,36 @@ pub struct UnalignedMemoryMapping {
+@@ -414,4 +492,36 @@ pub struct UnalignedMemoryMapping {
  }
  
 +impl<'de> serde::Deserialize<'de> for UnalignedMemoryMapping {
@@ -144,14 +139,14 @@ index 62b364c..25948ee 100644
 +
  impl fmt::Debug for UnalignedMemoryMapping {
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-@@ -595,5 +710,5 @@ impl UnalignedMemoryMapping {
+@@ -538,5 +648,5 @@ impl UnalignedMemoryMapping {
  /// Memory mapping that uses the upper half of an address to identify the
  /// underlying memory region.
 -#[derive(Debug)]
 +#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
  pub struct AlignedMemoryMapping {
      regions: Vec<MemoryRegion>,
-@@ -722,6 +837,66 @@ impl fmt::Debug for MemoryMapping {
+@@ -665,6 +775,66 @@ impl fmt::Debug for MemoryMapping {
  }
  
 +impl Clone for MemoryMapping {
@@ -219,7 +214,7 @@ index 62b364c..25948ee 100644
 +#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
  pub enum MemoryMappingType {
      /// Aligned memory mapping which uses the upper half of an address to
-@@ -1121,5 +1301,5 @@ pub fn map_with_access_violation_handler<C: ContextObject>(
+@@ -1064,5 +1234,5 @@ pub fn map_with_access_violation_handler<C: ContextObject>(
  
  /// Fast, small linear cache used to speed up unaligned memory mapping.
 -#[derive(Debug)]
@@ -227,7 +222,7 @@ index 62b364c..25948ee 100644
  struct MappingCache {
      // The cached entries.
 diff --git a/src/program.rs b/src/program.rs
-index 501e0cd..a71772a 100644
+index f12ed39..79eddba 100644
 --- a/src/program.rs
 +++ b/src/program.rs
 @@ -18,5 +18,5 @@ use {
@@ -237,14 +232,14 @@ index 501e0cd..a71772a 100644
 +#[derive(Debug, PartialEq, PartialOrd, Eq, Clone, Copy, serde::Deserialize, serde::Serialize)]
  pub enum SBPFVersion {
      /// The legacy format
-@@ -613,5 +613,5 @@ macro_rules! declare_builtin_function {
+@@ -636,5 +636,5 @@ macro_rules! declare_builtin_function {
      (
          $(#[$attr:meta])*
 -        $name:ident $(<$($generic_ident:tt : $generic_type:tt),+>)?,
 +        $name:ident,
          fn rust(
              $vm:ident : &mut $ContextObject:ty,
-@@ -627,4 +627,49 @@ macro_rules! declare_builtin_function {
+@@ -650,4 +650,49 @@ macro_rules! declare_builtin_function {
              $($codegen:tt)*
          })?
 +    ) => {
@@ -294,7 +289,7 @@ index 501e0cd..a71772a 100644
 +        })?
      ) => {
          $(#[$attr])*
-@@ -648,7 +693,7 @@ macro_rules! declare_builtin_function {
+@@ -671,7 +716,7 @@ macro_rules! declare_builtin_function {
              }
              $(fn codegen(
 -                $jit: &mut $crate::program::JitCompiler<$ContextObject2>,
@@ -305,7 +300,7 @@ index 501e0cd..a71772a 100644
              })?
          }
 diff --git a/src/test_utils.rs b/src/test_utils.rs
-index b29fc48..959ab81 100644
+index 42e5872..c998cc0 100644
 --- a/src/test_utils.rs
 +++ b/src/test_utils.rs
 @@ -24,5 +24,5 @@ use std::ptr;
@@ -316,10 +311,10 @@ index b29fc48..959ab81 100644
  pub struct TestContextObject {
      /// Maximal amount of instructions which still can be executed
 diff --git a/src/vm.rs b/src/vm.rs
-index 43da840..c5e95c8 100644
+index 54ca264..b89244f 100644
 --- a/src/vm.rs
 +++ b/src/vm.rs
-@@ -111,5 +111,5 @@ pub enum ExecutionMode {
+@@ -116,5 +116,5 @@ pub enum ExecutionMode {
  
  /// VM configuration settings
 -#[derive(Debug, Clone, PartialEq, Eq)]
