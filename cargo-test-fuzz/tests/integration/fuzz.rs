@@ -20,8 +20,6 @@ fn fuzz_qwerty() {
 fn fuzz(krate: &str, persistent: bool) {
     let corpus = corpus_directory_from_target(krate, "target");
 
-    // smoelius: `corpus` is distinct for all tests. So there is no race here.
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     remove_dir_all(corpus).unwrap_or_default();
 
     fuzzable::test(krate, "test")
