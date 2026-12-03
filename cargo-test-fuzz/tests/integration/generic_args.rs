@@ -48,13 +48,10 @@ fn unserde() {
 fn test(krate: &str, test: &str, target: &str, impl_expected: &[&str], expected: &[&str]) {
     let impl_generic_args = impl_generic_args_directory_from_target(krate, target);
 
-    // smoelius: `corpus` is distinct for all tests. So there is no race here.
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     remove_dir_all(impl_generic_args).unwrap_or_default();
 
     let generic_args = generic_args_directory_from_target(krate, target);
 
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     remove_dir_all(generic_args).unwrap_or_default();
 
     fuzzable::test(krate, test)

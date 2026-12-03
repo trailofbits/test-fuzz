@@ -36,8 +36,6 @@ fn auto_generate_nonempty() {
 fn auto_generate(krate: &str, target: &str, success: bool, pattern: &str, n: usize) {
     let corpus = corpus_directory_from_target(krate, target);
 
-    // smoelius: `corpus` is distinct for all tests. So there is no race here.
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     remove_dir_all(&corpus).unwrap_or_default();
 
     let _: &str = retry(3, || {

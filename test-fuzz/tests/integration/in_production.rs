@@ -41,8 +41,6 @@ fn test(write: bool, n: usize) {
         })
         .collect::<PathBuf>();
 
-    // smoelius: This call to `remove_dir_all` is protected by the mutex above.
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     remove_dir_all(&corpus).unwrap_or_default();
 
     let mut command = Command::new("cargo");

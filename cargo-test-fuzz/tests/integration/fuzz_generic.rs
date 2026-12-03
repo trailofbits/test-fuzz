@@ -23,7 +23,6 @@ fn fuzz_bar_asdfgh() {
 fn fuzz(test: &str, code: i32) {
     let corpus = corpus_directory_from_target("generic", "Struct_target");
 
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     remove_dir_all(&corpus).unwrap_or_default();
 
     fuzzable::test("generic", test)

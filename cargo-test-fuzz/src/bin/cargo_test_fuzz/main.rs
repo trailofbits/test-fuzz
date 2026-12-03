@@ -18,7 +18,6 @@ pub fn main() -> Result<()> {
 mod tests {
     use anyhow::Result;
 
-    #[cfg_attr(dylint_lib = "general", allow(non_thread_safe_call_in_test))]
     #[test]
     fn build_with_target() {
         #[allow(clippy::unwrap_used)]
