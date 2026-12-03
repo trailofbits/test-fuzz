@@ -35,13 +35,6 @@ struct Test {
     targets: Vec<String>,
 }
 
-impl Test {
-    fn patch(&self) -> String {
-        let repo = self.url.rsplit('/').next().unwrap();
-        format!("{repo}.patch")
-    }
-}
-
 static TESTS: LazyLock<Vec<Test>> = LazyLock::new(|| {
     #[cfg_attr(dylint_lib = "general", allow(abs_home_path))]
     let content = read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/third_party.json")).unwrap();
@@ -187,6 +180,13 @@ fn run_test(test: &Test, no_run: bool) {
         test_fuzz(&subdir, &test.fuzz_package, target, ["--replay=corpus"]).stdout(
             predicate::str::is_match(r"(?m)^[[:xdigit:]]{40}: Ret\((Ok|Err)\(.*\)\)$").unwrap(),
         );
+    }
+}
+
+impl Test {
+    fn patch(&self) -> String {
+        let repo = self.url.rsplit('/').next().unwrap();
+        format!("{repo}.patch")
     }
 }
 
