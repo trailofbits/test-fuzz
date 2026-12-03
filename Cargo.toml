@@ -21,7 +21,7 @@ repository = "https://github.com/trailofbits/test-fuzz"
 version = "8.1.1"
 
 [workspace.dependencies]
-afl = { version = "0.18" }
+afl = { version = "0.19" }
 anyhow = "1.0"
 assert_cmd = "2.2"
 bitflags = "2.13"
