@@ -36,7 +36,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     cmp,
     collections::{HashSet, VecDeque},
-    ffi::OsStr,
+    env,
+    ffi::{OsStr, OsString},
     fmt::{self, Debug, Formatter},
     fs::{File, create_dir_all, read, read_dir, remove_dir_all},
     io::{self, BufRead, IsTerminal, Read},
@@ -57,6 +58,16 @@ const AUTO_GENERATED_SUFFIX: &str = "_fuzz__::auto_generate";
 const ENTRY_SUFFIX: &str = "_fuzz__::entry";
 
 const BASE_ENVS: &[(&str, &str)] = &[("TEST_FUZZ", "1"), ("TEST_FUZZ_WRITE", "0")];
+
+// smoelius: Aside from `-Cdebug-assertions=on`, these are the flags that `cargo careful` passes to
+// `rustc`. `cargo careful` enables debug assertions when it builds the standard library. Here, the
+// standard library is built with `-Zbuild-std`, i.e., with the same flags as everything else.
+const CAREFUL_RUSTFLAGS: &[&str] = &[
+    "-Cdebug-assertions=on",
+    "-Zextra-const-ub-checks",
+    "-Zstrict-init-checks",
+    "--cfg=careful",
+];
 
 const DEFAULT_TIMEOUT: u64 = 1;
 
@@ -90,6 +101,7 @@ pub enum Object {
 #[remain::sorted]
 pub struct TestFuzz {
     pub backtrace: bool,
+    pub careful: bool,
     pub consolidate: bool,
     pub consolidate_all: bool,
     pub coverage: Option<Object>,
@@ -183,6 +195,12 @@ fn run_without_exit_code(opts: &TestFuzz) -> Result<()> {
             object.to_string().to_kebab_case()
         );
     }
+    // smoelius: `-Zbuild-std` and `-Cinstrument-coverage` do not work together. See:
+    // https://github.com/rust-lang/wg-cargo-std-aware/issues/63
+    ensure!(
+        !(opts.careful && opts.coverage.is_some()),
+        "`--careful` cannot be used with `--coverage`."
+    );
     if let Some(object) = opts.replay {
         ensure!(
             !matches!(object, Object::ImplGenericArgs | Object::GenericArgs),
@@ -431,6 +449,11 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     if let Some(name) = &opts.test {
         args.extend_from_slice(&["--test", name]);
     }
+    // smoelius: `-Zbuild-std` requires `--target`.
+    let host = opts.careful.then(|| careful_host(opts)).transpose()?;
+    if let Some(host) = &host {
+        args.extend_from_slice(&["-Zbuild-std", "--target", host]);
+    }
 
     // smoelius: Suppress "Warning: AFL++ tools will need to set AFL_MAP_SIZE..." Setting
     // `AFL_QUIET=1` doesn't work here, so pipe standard error to: /dev/null
@@ -441,8 +464,12 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     } else {
         "--message-format=json"
     };
-    let mut exec = opts
-        .command(["cargo"])
+    let mut command = opts.command(["cargo"]);
+    if opts.careful {
+        let (key, value) = careful_rustflags();
+        command.env(key, value);
+    }
+    let mut exec = command
         .to_exec()
         .args(args.iter().chain(iter::once(&message_format)))
         .stdout(Redirection::Pipe);
@@ -501,6 +528,49 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(executables.into_iter().flatten().collect())
+}
+
+/// Verifies that the toolchain is nightly, which `--careful` requires, and returns its host triple.
+fn careful_host(opts: &TestFuzz) -> Result<String> {
+    let mut command = opts.command(["cargo", "--version", "--verbose"]);
+    let output = command
+        .output()
+        .with_context(|| format!("Could not get output of `{command:?}`"))?;
+    ensure!(output.status.success(), "Command failed: {command:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let field = |name: &str| {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+            .ok_or_else(|| anyhow!("Could not find `{name}` in output of `{command:?}`"))
+    };
+    let release = field("release")?;
+    ensure!(
+        release.contains("-nightly") || release.contains("-dev"),
+        "`--careful` requires a nightly toolchain, but the current toolchain is `{release}`. Try \
+         `cargo +nightly test-fuzz --careful`."
+    );
+    field("host").map(ToOwned::to_owned)
+}
+
+/// Returns the name and value of the environment variable that should be used to pass
+/// [`CAREFUL_RUSTFLAGS`] to `rustc`. Any flags the variable already contains are preserved.
+fn careful_rustflags() -> (&'static str, OsString) {
+    // smoelius: If `CARGO_ENCODED_RUSTFLAGS` is set, Cargo ignores `RUSTFLAGS`.
+    let (key, separator, flags) = if let Some(flags) = env::var_os("CARGO_ENCODED_RUSTFLAGS") {
+        ("CARGO_ENCODED_RUSTFLAGS", "\x1f", flags)
+    } else {
+        let flags = env::var_os("RUSTFLAGS").unwrap_or_default();
+        ("RUSTFLAGS", " ", flags)
+    };
+    let value = CAREFUL_RUSTFLAGS.iter().fold(flags, |mut flags, flag| {
+        if !flags.is_empty() {
+            flags.push(separator);
+        }
+        flags.push(flag);
+        flags
+    });
+    (key, value)
 }
 
 fn executable_targets(
