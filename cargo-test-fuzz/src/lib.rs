@@ -59,7 +59,7 @@ const ENTRY_SUFFIX: &str = "_fuzz__::entry";
 
 const BASE_ENVS: &[(&str, &str)] = &[("TEST_FUZZ", "1"), ("TEST_FUZZ_WRITE", "0")];
 
-// smoelius: Aside from `-Cdebug-assertions=on`, these are the flags that `cargo careful` passes to
+// Aside from `-Cdebug-assertions=on`, these are the flags that `cargo careful` passes to
 // `rustc`. `cargo careful` enables debug assertions when it builds the standard library. Here, the
 // standard library is built with `-Zbuild-std`, i.e., with the same flags as everything else.
 const CAREFUL_RUSTFLAGS: &[&str] = &[
@@ -195,7 +195,7 @@ fn run_without_exit_code(opts: &TestFuzz) -> Result<()> {
             object.to_string().to_kebab_case()
         );
     }
-    // smoelius: `-Zbuild-std` and `-Cinstrument-coverage` do not work together. See:
+    // `-Zbuild-std` and `-Cinstrument-coverage` do not work together. See:
     // https://github.com/rust-lang/wg-cargo-std-aware/issues/63
     ensure!(
         !(opts.careful && opts.coverage.is_some()),
@@ -449,7 +449,7 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     if let Some(name) = &opts.test {
         args.extend_from_slice(&["--test", name]);
     }
-    // smoelius: `-Zbuild-std` requires `--target`.
+    // `-Zbuild-std` requires `--target`.
     let host = opts.careful.then(|| careful_host(opts)).transpose()?;
     if let Some(host) = &host {
         args.extend_from_slice(&["-Zbuild-std", "--target", host]);
