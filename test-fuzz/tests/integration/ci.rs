@@ -6,10 +6,10 @@ use std::{
     io::{Write, stderr},
     ops::Range,
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
 };
 use tempfile::tempdir;
-use testing::LoggedAssert;
+use testing::{LoggedAssert, is_nightly};
 use walkdir::WalkDir;
 
 #[test]
@@ -293,16 +293,6 @@ fn udeps() {
         .current_dir("..")
         .logged_assert()
         .success();
-}
-
-fn is_nightly() -> bool {
-    Command::new("rustc")
-        .args(["-Z", "help"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
 }
 
 #[test]

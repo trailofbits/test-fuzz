@@ -1,6 +1,5 @@
 use predicates::prelude::*;
-use std::process::{Command, Stdio};
-use testing::{LoggedAssert, fuzzable, retry};
+use testing::{LoggedAssert, fuzzable, is_nightly, retry};
 
 const MAX_TOTAL_TIME: &str = "60";
 
@@ -67,15 +66,4 @@ fn careful_conflicts_with_coverage() {
         .stderr(predicate::str::contains(
             "the argument '--careful' cannot be used with '--coverage <OBJECT>'",
         ));
-}
-
-fn is_nightly() -> bool {
-    #[allow(clippy::disallowed_methods, reason = "runs `rustc`")]
-    Command::new("rustc")
-        .args(["-Z", "help"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
 }

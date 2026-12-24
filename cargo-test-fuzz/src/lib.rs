@@ -466,8 +466,7 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     };
     let mut command = opts.command(["cargo"]);
     if opts.careful {
-        let (key, value) = careful_rustflags();
-        command.env(key, value);
+        command.env("RUSTFLAGS", careful_rustflags());
     }
     let mut exec = command
         .to_exec()
@@ -553,24 +552,17 @@ fn careful_host(opts: &TestFuzz) -> Result<String> {
     field("host").map(ToOwned::to_owned)
 }
 
-/// Returns the name and value of the environment variable that should be used to pass
-/// [`CAREFUL_RUSTFLAGS`] to `rustc`. Any flags the variable already contains are preserved.
-fn careful_rustflags() -> (&'static str, OsString) {
-    // smoelius: If `CARGO_ENCODED_RUSTFLAGS` is set, Cargo ignores `RUSTFLAGS`.
-    let (key, separator, flags) = if let Some(flags) = env::var_os("CARGO_ENCODED_RUSTFLAGS") {
-        ("CARGO_ENCODED_RUSTFLAGS", "\x1f", flags)
-    } else {
-        let flags = env::var_os("RUSTFLAGS").unwrap_or_default();
-        ("RUSTFLAGS", " ", flags)
-    };
-    let value = CAREFUL_RUSTFLAGS.iter().fold(flags, |mut flags, flag| {
+/// Returns the value `RUSTFLAGS` should have to pass [`CAREFUL_RUSTFLAGS`] to `rustc`. Any flags
+/// `RUSTFLAGS` already contains are preserved.
+fn careful_rustflags() -> OsString {
+    let flags = env::var_os("RUSTFLAGS").unwrap_or_default();
+    CAREFUL_RUSTFLAGS.iter().fold(flags, |mut flags, flag| {
         if !flags.is_empty() {
-            flags.push(separator);
+            flags.push(" ");
         }
         flags.push(flag);
         flags
-    });
-    (key, value)
+    })
 }
 
 fn executable_targets(
