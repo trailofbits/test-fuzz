@@ -416,6 +416,13 @@ fn cargo_afl_version() -> Result<Version> {
 
 #[allow(clippy::too_many_lines)]
 fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
+    let careful = if opts.careful {
+        let host = careful_host(opts)?;
+        Some((host, careful_rustflags()))
+    } else {
+        None
+    };
+
     let metadata = opts.metadata();
     let silence_stderr = quiet && !opts.verbose;
 
@@ -450,8 +457,7 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
         args.extend_from_slice(&["--test", name]);
     }
     // `-Zbuild-std` requires `--target`.
-    let host = opts.careful.then(|| careful_host(opts)).transpose()?;
-    if let Some(host) = &host {
+    if let Some((host, _)) = &careful {
         args.extend_from_slice(&["-Zbuild-std", "--target", host]);
     }
 
@@ -465,8 +471,8 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
         "--message-format=json"
     };
     let mut command = opts.command(["cargo"]);
-    if opts.careful {
-        command.env("RUSTFLAGS", careful_rustflags());
+    if let Some((_, rustflags)) = &careful {
+        command.env("RUSTFLAGS", rustflags);
     }
     let mut exec = command
         .to_exec()
@@ -540,7 +546,10 @@ fn careful_host(opts: &TestFuzz) -> Result<String> {
     let field = |name: &str| {
         stdout
             .lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+            .find_map(|line| {
+                line.strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix(": "))
+            })
             .ok_or_else(|| anyhow!("Could not find `{name}` in output of `{command:?}`"))
     };
     let release = field("release")?;
