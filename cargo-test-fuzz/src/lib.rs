@@ -36,8 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     cmp,
     collections::{HashSet, VecDeque},
-    env,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fmt::{self, Debug, Formatter},
     fs::{File, create_dir_all, read, read_dir, remove_dir_all},
     io::{self, BufRead, IsTerminal, Read},
@@ -418,7 +417,7 @@ fn cargo_afl_version() -> Result<Version> {
 fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     let careful = if opts.careful {
         let host = careful_host(opts)?;
-        Some((host, careful_rustflags()))
+        Some((host, careful_config(opts)))
     } else {
         None
     };
@@ -457,8 +456,15 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
         args.extend_from_slice(&["--test", name]);
     }
     // `-Zbuild-std` requires `--target`.
-    if let Some((host, _)) = &careful {
-        args.extend_from_slice(&["-Zbuild-std", "--target", host]);
+    if let Some((host, config)) = &careful {
+        args.extend_from_slice(&[
+            "-Zbuild-std",
+            "-Zprofile-rustflags",
+            "--target",
+            host,
+            "--config",
+            config,
+        ]);
     }
 
     // smoelius: Suppress "Warning: AFL++ tools will need to set AFL_MAP_SIZE..." Setting
@@ -470,11 +476,8 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     } else {
         "--message-format=json"
     };
-    let mut command = opts.command(["cargo"]);
-    if let Some((_, rustflags)) = &careful {
-        command.env("RUSTFLAGS", rustflags);
-    }
-    let mut exec = command
+    let mut exec = opts
+        .command(["cargo"])
         .to_exec()
         .args(args.iter().chain(iter::once(&message_format)))
         .stdout(Redirection::Pipe);
@@ -561,17 +564,15 @@ fn careful_host(opts: &TestFuzz) -> Result<String> {
     field("host").map(ToOwned::to_owned)
 }
 
-/// Returns the value `RUSTFLAGS` should have to pass [`CAREFUL_RUSTFLAGS`] to `rustc`. Any flags
-/// `RUSTFLAGS` already contains are preserved.
-fn careful_rustflags() -> OsString {
-    let flags = env::var_os("RUSTFLAGS").unwrap_or_default();
-    CAREFUL_RUSTFLAGS.iter().fold(flags, |mut flags, flag| {
-        if !flags.is_empty() {
-            flags.push(" ");
-        }
-        flags.push(flag);
-        flags
-    })
+/// Returns a `--config` argument that passes [`CAREFUL_RUSTFLAGS`] to `rustc`. Profile rustflags
+/// are used because, unlike `RUSTFLAGS`, they do not replace rustflags set in Cargo configuration.
+fn careful_config(opts: &TestFuzz) -> String {
+    let profile = if opts.release { "release" } else { "dev" };
+    let flags = itertools::join(
+        CAREFUL_RUSTFLAGS.iter().map(|flag| format!("{flag:?}")),
+        ", ",
+    );
+    format!("profile.{profile}.rustflags = [{flags}]")
 }
 
 fn executable_targets(
