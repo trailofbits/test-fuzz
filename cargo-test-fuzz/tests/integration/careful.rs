@@ -6,7 +6,7 @@ const MAX_TOTAL_TIME: &str = "60";
 #[test]
 fn careful() {
     if !is_nightly() {
-        fuzzable::test_fuzz("careful", "target")
+        fuzzable::test_fuzz("cfg_careful", "target")
             .unwrap()
             .args(["--careful", "--no-run"])
             .logged_assert()
@@ -17,7 +17,7 @@ fn careful() {
         return;
     }
 
-    fuzzable::test("careful", "test")
+    fuzzable::test("cfg_careful", "test")
         .unwrap()
         .logged_assert()
         .success();
@@ -36,7 +36,7 @@ fn careful() {
             0
         };
         retry(3, || {
-            fuzzable::test_fuzz("careful", "target")
+            fuzzable::test_fuzz("cfg_careful", "target")
                 .unwrap()
                 .args(&args)
                 .logged_assert()
@@ -44,7 +44,7 @@ fn careful() {
         })
         .unwrap();
         if use_careful {
-            fuzzable::test_fuzz("careful", "target")
+            fuzzable::test_fuzz("cfg_careful", "target")
                 .unwrap()
                 .args(["--replay=crashes", "--careful"])
                 .logged_assert()
@@ -58,7 +58,7 @@ fn careful() {
 
 #[test]
 fn careful_conflicts_with_coverage() {
-    fuzzable::test_fuzz("careful", "target")
+    fuzzable::test_fuzz("cfg_careful", "target")
         .unwrap()
         .args(["--careful", "--coverage=corpus"])
         .logged_assert()
