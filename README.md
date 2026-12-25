@@ -281,6 +281,10 @@ Arguments:
 
 Options:
       --backtrace                 Display backtraces
+      --careful                   Build with the extra checks that `cargo careful` enables, i.e.,
+                                  debug assertions (including in the standard library),
+                                  `-Zextra-const-ub-checks`, and `-Zstrict-init-checks`; requires a
+                                  nightly toolchain and the `rust-src` component
       --consolidate               Move one target's crashes, hangs, and work queue to its corpus; to
                                   consolidate all targets, use --consolidate-all
       --coverage <OBJECT>         Generate coverage for corpus, crashes, hangs, or work queue. Note

@@ -58,6 +58,16 @@ const ENTRY_SUFFIX: &str = "_fuzz__::entry";
 
 const BASE_ENVS: &[(&str, &str)] = &[("TEST_FUZZ", "1"), ("TEST_FUZZ_WRITE", "0")];
 
+// Aside from `-Cdebug-assertions=on`, these are the flags that `cargo careful` passes to
+// `rustc`. `cargo careful` enables debug assertions when it builds the standard library. Here, the
+// standard library is built with `-Zbuild-std`, i.e., with the same flags as everything else.
+const CAREFUL_RUSTFLAGS: &[&str] = &[
+    "-Cdebug-assertions=on",
+    "-Zextra-const-ub-checks",
+    "-Zstrict-init-checks",
+    "--cfg=careful",
+];
+
 const DEFAULT_TIMEOUT: u64 = 1;
 
 const MILLIS_PER_SEC: u64 = 1_000;
@@ -90,6 +100,7 @@ pub enum Object {
 #[remain::sorted]
 pub struct TestFuzz {
     pub backtrace: bool,
+    pub careful: bool,
     pub consolidate: bool,
     pub consolidate_all: bool,
     pub coverage: Option<Object>,
@@ -183,6 +194,12 @@ fn run_without_exit_code(opts: &TestFuzz) -> Result<()> {
             object.to_string().to_kebab_case()
         );
     }
+    // `-Zbuild-std` and `-Cinstrument-coverage` do not work together. See:
+    // https://github.com/rust-lang/wg-cargo-std-aware/issues/63
+    ensure!(
+        !(opts.careful && opts.coverage.is_some()),
+        "`--careful` cannot be used with `--coverage`."
+    );
     if let Some(object) = opts.replay {
         ensure!(
             !matches!(object, Object::ImplGenericArgs | Object::GenericArgs),
@@ -398,6 +415,13 @@ fn cargo_afl_version() -> Result<Version> {
 
 #[allow(clippy::too_many_lines)]
 fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
+    let careful = if opts.careful {
+        let host = careful_host(opts)?;
+        Some((host, careful_config(opts)))
+    } else {
+        None
+    };
+
     let metadata = opts.metadata();
     let silence_stderr = quiet && !opts.verbose;
 
@@ -430,6 +454,17 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
     }
     if let Some(name) = &opts.test {
         args.extend_from_slice(&["--test", name]);
+    }
+    // `-Zbuild-std` requires `--target`.
+    if let Some((host, config)) = &careful {
+        args.extend_from_slice(&[
+            "-Zbuild-std",
+            "-Zprofile-rustflags",
+            "--target",
+            host,
+            "--config",
+            config,
+        ]);
     }
 
     // smoelius: Suppress "Warning: AFL++ tools will need to set AFL_MAP_SIZE..." Setting
@@ -501,6 +536,43 @@ fn build(opts: &TestFuzz, quiet: bool) -> Result<Vec<Executable>> {
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(executables.into_iter().flatten().collect())
+}
+
+/// Verifies that the toolchain is nightly, which `--careful` requires, and returns its host triple.
+fn careful_host(opts: &TestFuzz) -> Result<String> {
+    let mut command = opts.command(["cargo", "--version", "--verbose"]);
+    let output = command
+        .output()
+        .with_context(|| format!("Could not get output of `{command:?}`"))?;
+    ensure!(output.status.success(), "Command failed: {command:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let field = |name: &str| {
+        stdout
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix(": "))
+            })
+            .ok_or_else(|| anyhow!("Could not find `{name}` in output of `{command:?}`"))
+    };
+    let release = field("release")?;
+    ensure!(
+        release.contains("-nightly") || release.contains("-dev"),
+        "`--careful` requires a nightly toolchain, but the current toolchain is `{release}`. Try \
+         `cargo +nightly test-fuzz --careful`."
+    );
+    field("host").map(ToOwned::to_owned)
+}
+
+/// Returns a `--config` argument that passes [`CAREFUL_RUSTFLAGS`] to `rustc`. Profile rustflags
+/// are used because, unlike `RUSTFLAGS`, they do not replace rustflags set in Cargo configuration.
+fn careful_config(opts: &TestFuzz) -> String {
+    let profile = if opts.release { "release" } else { "dev" };
+    let flags = itertools::join(
+        CAREFUL_RUSTFLAGS.iter().map(|flag| format!("{flag:?}")),
+        ", ",
+    );
+    format!("profile.{profile}.rustflags = [{flags}]")
 }
 
 fn executable_targets(
