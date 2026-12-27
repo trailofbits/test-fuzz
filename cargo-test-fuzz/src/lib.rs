@@ -48,7 +48,7 @@ use std::{
     time::Duration,
 };
 use strum_macros::Display;
-use subprocess::Redirection;
+use subprocess::{ExitStatus, Redirection};
 
 mod to_exec;
 use to_exec::ToExec;
@@ -192,7 +192,7 @@ fn run_without_exit_code(opts: &TestFuzz) -> Result<()> {
     }
 
     // smoelius: Ensure `cargo-afl` is installed.
-    let _ = cached_cargo_afl_version();
+    let _: &Version = cached_cargo_afl_version();
 
     let coverage = opts.coverage.is_some();
 
@@ -765,7 +765,7 @@ fn for_each_entry(
                     if error.kind() != io::ErrorKind::TimedOut {
                         return Err(anyhow!(error));
                     }
-                    let _ = job
+                    let _: ExitStatus = job
                         .wait()
                         .with_context(|| format!("`wait` failed for `{job:?}`"))?;
                     (stderr_buf, None)

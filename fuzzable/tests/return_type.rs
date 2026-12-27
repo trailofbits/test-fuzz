@@ -17,5 +17,5 @@ where
 
 #[test]
 fn test() {
-    let _ = Swap((), false).swap();
+    let _: Swap<bool, ()> = Swap((), false).swap();
 }

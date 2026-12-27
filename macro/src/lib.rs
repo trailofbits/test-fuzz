@@ -50,7 +50,7 @@ struct TestFuzzImplOpts {}
 pub fn test_fuzz_impl(args: TokenStream, item: TokenStream) -> TokenStream {
     let attr_args =
         NestedMeta::parse_meta_list(args.into()).expect("Could not parse attribute args");
-    let _ =
+    let _: TestFuzzImplOpts =
         TestFuzzImplOpts::from_list(&attr_args).expect("Could not parse `test_fuzz_impl` options");
 
     let item = parse_macro_input!(item as ItemImpl);
@@ -584,7 +584,7 @@ fn map_method_or_fn(
                                 std::panic::set_hook(std::boxed::Box::new(|_| std::process::abort()));
                                 #input_args
                                 #call_in_environment_with_deserialized_arguments
-                                let _ = std::panic::take_hook();
+                                std::mem::drop(std::panic::take_hook());
                             }
                         }
                     }
