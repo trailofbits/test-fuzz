@@ -91,6 +91,7 @@ check-cfg = [
 [workspace.lints.clippy]
 nursery = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+let_underscore_untyped = "warn"
 cognitive_complexity = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
