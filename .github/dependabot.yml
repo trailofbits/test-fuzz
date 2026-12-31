@@ -6,6 +6,8 @@ updates:
       interval: weekly
       day: thursday
       time: "03:00"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
 
   - package-ecosystem: cargo
@@ -18,4 +20,6 @@ updates:
       interval: weekly
       day: thursday
       time: "03:00"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
