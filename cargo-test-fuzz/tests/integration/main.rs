@@ -1,5 +1,6 @@
 mod auto_generate;
 mod build;
+mod careful;
 mod consolidate;
 mod display;
 mod fuzz;

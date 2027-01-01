@@ -28,6 +28,14 @@ struct TestFuzzWithDeprecations {
     backtrace: bool,
     #[arg(
         long,
+        conflicts_with = "coverage",
+        help = "Build with the extra checks that `cargo careful` enables, i.e., debug assertions \
+                (including in the standard library), `-Zextra-const-ub-checks`, and \
+                `-Zstrict-init-checks`; requires a nightly toolchain and the `rust-src` component"
+    )]
+    careful: bool,
+    #[arg(
+        long,
         help = "Move one target's crashes, hangs, and work queue to its corpus; to consolidate \
                 all targets, use --consolidate-all"
     )]
@@ -162,6 +170,7 @@ impl From<TestFuzzWithDeprecations> for super::TestFuzz {
     fn from(opts: TestFuzzWithDeprecations) -> Self {
         let TestFuzzWithDeprecations {
             backtrace,
+            careful,
             consolidate,
             consolidate_all,
             coverage,
@@ -201,6 +210,7 @@ impl From<TestFuzzWithDeprecations> for super::TestFuzz {
         }
         Self {
             backtrace,
+            careful,
             consolidate,
             consolidate_all,
             coverage,

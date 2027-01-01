@@ -3,6 +3,9 @@ pub use logged_assert::LoggedAssert;
 
 pub mod fuzzable;
 
+mod nightly;
+pub use nightly::is_nightly;
+
 mod retry;
 pub use crate::retry::*;
 
